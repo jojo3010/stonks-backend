@@ -1,11 +1,11 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import yfinance as yf
-import os
 import requests
+import os
 
 # ===============================
-# App 初始化（一定要最上面）
+# App 初始化
 # ===============================
 app = FastAPI()
 
@@ -25,20 +25,20 @@ FINNHUB_TOKEN = os.getenv("FINNHUB_TOKEN")
 # Root
 # ===============================
 @app.get("/")
-def index():
-    return {"message": "Stonks 後端運作中"}
+def root():
+    return {"message": "Stonks backend running"}
 
 # ===============================
 # 真實股票價格（Yahoo Finance）
-# 回傳格式：date / close（給前端 Chart.js 用）
 # ===============================
 @app.get("/price/{symbol}")
 def get_price(symbol: str):
     ticker = yf.Ticker(symbol)
     df = ticker.history(period="7d", interval="1d")
 
-    if df.empty:
-        raise HTTPException(status_code=404, detail="找不到股票資料")
+    # 嚴格驗證
+    if df.empty or "Close" not in df:
+        raise HTTPException(status_code=404, detail="Invalid stock symbol")
 
     return {
         "date": df.index.strftime("%Y-%m-%d").tolist(),
@@ -46,10 +46,10 @@ def get_price(symbol: str):
     }
 
 # ===============================
-# 真實新聞情緒分析（Finnhub）
+# 真實新聞情緒（Finnhub）
 # ===============================
 @app.get("/sentiment/{symbol}")
-def get_news_sentiment(symbol: str):
+def get_sentiment(symbol: str):
     if not FINNHUB_TOKEN:
         raise HTTPException(status_code=500, detail="FINNHUB_TOKEN not set")
 
@@ -61,14 +61,16 @@ def get_news_sentiment(symbol: str):
     )
 
     if r.status_code != 200:
-        raise HTTPException(status_code=502, detail=r.text)
+        raise HTTPException(status_code=502, detail="Finnhub API error")
 
     data = r.json()
-
     sentiment = data.get("sentiment", {})
 
+    # Finnhub 對無效代碼有時會回空資料
+    if not sentiment:
+        raise HTTPException(status_code=404, detail="No sentiment data")
+
     return {
-        "symbol": symbol,
         "bullishPercent": sentiment.get("bullishPercent"),
         "bearishPercent": sentiment.get("bearishPercent"),
         "companyNewsScore": data.get("companyNewsScore")
